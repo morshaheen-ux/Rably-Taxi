@@ -208,7 +208,21 @@ footer label{width:150px}
 </div>
 <div id="toast" role="status" hidden></div>
 
+<script src="https://www.gstatic.com/firebasejs/13.3.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.3.0/firebase-firestore-compat.js"></script>
 <script>
+/* ============================================================
+   FIREBASE CONFIG: project "Fleet Management" (fleet-management-ae551).
+   ============================================================ */
+var firebaseConfig = {
+  apiKey: "AIzaSyCcoKlqzxsLGKDPWouwgWS6Wda8m6Uqa_E",
+  authDomain: "fleet-management-ae551.firebaseapp.com",
+  projectId: "fleet-management-ae551",
+  storageBucket: "fleet-management-ae551.firebasestorage.app",
+  messagingSenderId: "100669914003",
+  appId: "1:100669914003:web:90ac44392014df193ac666"
+};
+
 (function(){
   "use strict";
   var $ = function(id){ return document.getElementById(id); };
@@ -249,10 +263,10 @@ footer label{width:150px}
   }
   function note(msg){ var n = $("note"); n.textContent = msg || ""; n.hidden = !msg; }
   function explain(e){
-    var code = e && e.code;
-    if (code === "quota_exceeded") return "Storage is full. Delete old visits, then try again.";
-    if (code === "invalid_argument") return "This could not be saved. You may only have view access to this page.";
-    if (code === "revoked" || code === "not_granted") return "Access to saved data was withdrawn.";
+    var code = String(e && e.code || "").replace(/^firestore\//, "");
+    if (code === "permission-denied" || code === "unauthenticated") return "Firebase refused this change. Check the Firestore rules of your project.";
+    if (code === "resource-exhausted") return "The Firebase quota is used up. Try again later.";
+    if (code === "invalid-argument") return "Firebase could not save this visit. Check the values and try again.";
     return "Saving failed. Check your connection and try again.";
   }
 
@@ -503,39 +517,42 @@ footer label{width:150px}
   render();
 
   function start(){
-    if (!window.claude || typeof window.claude.use !== "function"){
-      loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render(); return;
+    var notKept = " Visits you add now are not kept.";
+    if (/PASTE_/.test(String(firebaseConfig.projectId) + String(firebaseConfig.apiKey))){
+      loaded = true; note("Firebase is not set up yet. Paste your Firebase config near the bottom of this file." + notKept); render(); return;
     }
-    window.claude.use("db").then(function(ns){
-      if (!ns){
-        loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render(); return;
-      }
-      db = ns;
-      var timer = setTimeout(function(){
-        note(loaded ? "The data may be out of date. Still trying to reach the saved visits." : "The saved visits can't be reached yet. Still trying.");
-      }, 10000);
-      db.collection("visits").onSnapshot(function(snap){
-        visits = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data() || {}); });
-        loaded = true;
-        if (!snap.metadata || !snap.metadata.fromCache){ clearTimeout(timer); note(""); }
-        render();
-      }, function(e){
-        clearTimeout(timer); loaded = true;
-        note(e && (e.code === "revoked" || e.code === "not_granted") ? "Access to the saved visits was withdrawn." : "The saved visits could not be loaded.");
-        render();
-      });
-      db.doc("config/lists").onSnapshot(function(snap){
-        var d = snap.exists ? (snap.data() || {}) : {};
-        lists = {
-          employees: Array.isArray(d.employees) ? d.employees.map(String) : [],
-          restaurants: Array.isArray(d.restaurants) ? d.restaurants.map(String) : [],
-          currency: typeof d.currency === "string" ? d.currency : ""
-        };
-        render();
-      }, function(){});
-    }, function(){
-      loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render();
+    if (!window.firebase || typeof firebase.firestore !== "function"){
+      loaded = true; note("Firebase could not be loaded. Check your connection and reload." + notKept); render(); return;
+    }
+    try {
+      if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+      db = firebase.firestore();
+    } catch (e) {
+      db = null; loaded = true; note("Firebase could not start. Check the config values in this file." + notKept); render(); return;
+    }
+    function denied(e){ var c = String(e && e.code || ""); return c.indexOf("permission-denied") >= 0 || c.indexOf("unauthenticated") >= 0; }
+    var timer = setTimeout(function(){
+      note(loaded ? "The data may be out of date. Still trying to reach Firebase." : "Firebase can't be reached yet. Still trying.");
+    }, 10000);
+    db.collection("visits").onSnapshot({includeMetadataChanges:true}, function(snap){
+      visits = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data() || {}); });
+      loaded = true;
+      if (!snap.metadata.fromCache){ clearTimeout(timer); note(""); }
+      render();
+    }, function(e){
+      clearTimeout(timer); loaded = true;
+      note(denied(e) ? "Firebase refused access to the visits. Check the Firestore rules of your project." : "The saved visits could not be loaded.");
+      render();
     });
+    db.doc("config/lists").onSnapshot(function(snap){
+      var d = snap.exists ? (snap.data() || {}) : {};
+      lists = {
+        employees: Array.isArray(d.employees) ? d.employees.map(String) : [],
+        restaurants: Array.isArray(d.restaurants) ? d.restaurants.map(String) : [],
+        currency: typeof d.currency === "string" ? d.currency : ""
+      };
+      render();
+    }, function(){});
   }
   start();
 })();
