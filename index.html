@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restaurant Visits and Payments</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a ledger. Summary strip on top, entry form beside the visit log, balances per restaurant and employee below. */
+:root{
+  --bg:#f3f6f5; --surface:#ffffff; --tint:#e5efec; --ink:#16211f; --muted:#5b6a67; --line:#d7dfdc;
+  --accent:#0e6a5b; --accent-ink:#ffffff;
+  --good:#1c7548; --warn:#9a6100; --bad:#b0352d;
+  --good-bg:#e1f2e8; --warn-bg:#fbefd6; --bad-bg:#fbe4e1;
+  --display:"Bricolage Grotesque","IBM Plex Sans",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1514; --surface:#172020; --tint:#1e2c2a; --ink:#e6eeec; --muted:#98a8a4; --line:#2a3735;
+    --accent:#4fc2ad; --accent-ink:#06221d;
+    --good:#62d096; --warn:#e3ad4c; --bad:#f1827b;
+    --good-bg:#16332a; --warn-bg:#3a2e14; --bad-bg:#3b1f1d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1514; --surface:#172020; --tint:#1e2c2a; --ink:#e6eeec; --muted:#98a8a4; --line:#2a3735;
+  --accent:#4fc2ad; --accent-ink:#06221d;
+  --good:#62d096; --warn:#e3ad4c; --bad:#f1827b;
+  --good-bg:#16332a; --warn-bg:#3a2e14; --bad-bg:#3b1f1d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.45}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 16px 48px;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between}
+h1{font-family:var(--display);font-size:28px;line-height:1.1;margin:0;text-wrap:balance}
+h2{font-family:var(--display);font-size:18px;margin:0}
+.sub{color:var(--muted);margin:4px 0 0}
+.note{background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 12px;font-size:14px}
+.note[hidden]{display:none}
+
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.tile .k{color:var(--muted);font-size:13px}
+.tile .v{font-family:var(--display);font-size:24px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tile.owed .v{color:var(--bad)}
+.tile.owed.clear .v{color:var(--good)}
+
+.main{display:grid;grid-template-columns:320px minmax(0,1fr);gap:20px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+form{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);min-width:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 9px;width:100%;min-width:0}
+textarea{resize:vertical;min-height:56px}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;cursor:pointer;border-radius:7px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:7px 12px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.small{padding:3px 8px;font-size:13px}
+button.danger{color:var(--bad)}
+button.danger.armed{background:var(--bad);color:var(--surface);border-color:var(--bad)}
+button:disabled{opacity:.55;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.err{color:var(--bad);font-size:13px;min-height:1em}
+
+.loghead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-size:12px;font-weight:600;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;white-space:nowrap}
+.nowrap{white-space:nowrap}
+.dim{color:var(--muted);font-size:13px}
+.pill{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.paid{background:var(--good-bg);color:var(--good)}
+.pill.partial{background:var(--warn-bg);color:var(--warn)}
+.pill.unpaid{background:var(--bad-bg);color:var(--bad)}
+.pill.none{background:var(--tint);color:var(--muted)}
+.empty{color:var(--muted);padding:24px 8px;text-align:center}
+.acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+
+.split{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.bar{height:6px;border-radius:3px;background:var(--bad-bg);overflow:hidden;min-width:60px}
+.bar i{display:block;height:100%;background:var(--good)}
+.bar.nil{background:var(--tint)}
+footer{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;color:var(--muted);font-size:13px}
+footer label{width:150px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:14px;max-width:calc(100% - 32px)}
+#toast[hidden]{display:none}
+
+@media (max-width:900px){
+  .main{grid-template-columns:1fr}
+  .split{grid-template-columns:1fr}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:520px){
+  .filters{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Restaurant Visits and Payments</h1>
+      <p class="sub">Log each employee visit, what the restaurant owes for it and what has been paid.</p>
+    </div>
+  </header>
+
+  <div class="note" id="note" hidden></div>
+
+  <section class="tiles" aria-label="Summary of the visits shown">
+    <div class="tile"><div class="k">Visits</div><div class="v" id="tVisits">0</div></div>
+    <div class="tile"><div class="k">Amount due</div><div class="v" id="tDue">0</div></div>
+    <div class="tile"><div class="k">Paid</div><div class="v" id="tPaid">0</div></div>
+    <div class="tile owed" id="owedTile"><div class="k">Outstanding</div><div class="v" id="tOwed">0</div></div>
+  </section>
+
+  <section class="main">
+    <div class="panel">
+      <h2 id="formTitle">Add a visit</h2>
+      <form id="visitForm" autocomplete="off">
+        <label>Date<input type="date" id="fDate" required></label>
+        <label>Employee<input id="fEmployee" list="dlEmployees" required placeholder="Who made the visit"></label>
+        <label>Restaurant<input id="fRestaurant" list="dlRestaurants" required placeholder="Restaurant name"></label>
+        <div class="two">
+          <label>Amount due<input type="number" id="fDue" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+          <label>Amount paid<input type="number" id="fPaid" min="0" step="any" inputmode="decimal" placeholder="0"></label>
+        </div>
+        <label>Payment method
+          <select id="fMethod">
+            <option value="">Not set</option>
+            <option>Cash</option>
+            <option>Card</option>
+            <option>Bank transfer</option>
+            <option>Other</option>
+          </select>
+        </label>
+        <label>Notes<textarea id="fNotes" placeholder="Reason for the visit, receipt number, who paid"></textarea></label>
+        <div class="err" id="formErr" role="alert"></div>
+        <div class="row">
+          <button class="primary" type="submit" id="saveBtn">Save visit</button>
+          <button type="button" id="cancelBtn" hidden>Cancel edit</button>
+        </div>
+      </form>
+      <datalist id="dlEmployees"></datalist>
+      <datalist id="dlRestaurants"></datalist>
+    </div>
+
+    <div class="panel">
+      <div class="loghead">
+        <h2>Visit log</h2>
+        <button type="button" class="small" id="copyBtn">Copy shown visits as CSV</button>
+      </div>
+      <div class="filters">
+        <label>Month<input type="month" id="qMonth"></label>
+        <label>Employee<select id="qEmployee"><option value="">All</option></select></label>
+        <label>Restaurant<select id="qRestaurant"><option value="">All</option></select></label>
+        <label>Payment<select id="qStatus">
+          <option value="">All</option>
+          <option value="owing">Outstanding</option>
+          <option value="paid">Paid</option>
+        </select></label>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th>Date</th><th>Employee</th><th>Restaurant</th>
+            <th class="num">Due</th><th class="num">Paid</th><th class="num">Balance</th>
+            <th>Status</th><th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="empty">Loading visits…</div>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="panel">
+      <h2>By restaurant</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Restaurant</th><th class="num">Visits</th><th class="num">Due</th><th class="num">Paid</th><th class="num">Outstanding</th><th>Paid share</th></tr></thead>
+        <tbody id="byRestaurant"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <h2>By employee</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Employee</th><th class="num">Visits</th><th class="num">Due</th><th class="num">Paid</th><th class="num">Outstanding</th><th>Paid share</th></tr></thead>
+        <tbody id="byEmployee"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <footer>
+    <label>Currency label<input id="currency" maxlength="8" placeholder="e.g. USD"></label>
+    <span>Shown after every amount. Totals follow the filters above the log.</span>
+  </footer>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var db = null, canSave = false;
+  var visits = [];            // {id,date,employee,restaurant,due,paid,method,notes,createdAt}
+  var lists = {employees:[], restaurants:[], currency:""};
+  var editingId = null, busy = false, loaded = false;
+
+  function today(){
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+  }
+  function num(x){ var n = Number(x); return isFinite(n) && n > 0 ? n : 0; }
+  var nf = new Intl.NumberFormat("en-US", {maximumFractionDigits:2});
+  function money(n){
+    var c = String(lists.currency || "").trim();
+    return nf.format(n) + (c ? " " + c : "");
+  }
+  function balance(v){ return Math.max(num(v.due) - num(v.paid), 0); }
+  function statusOf(v){
+    var due = num(v.due), paid = num(v.paid);
+    if (due <= 0) return paid > 0 ? "paid" : "none";
+    if (paid >= due) return "paid";
+    return paid > 0 ? "partial" : "unpaid";
+  }
+  var STATUS_LABEL = {paid:"Paid", partial:"Part paid", unpaid:"Unpaid", none:"No charge"};
+
+  function el(tag, cls, text){
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  var toastTimer = null;
+  function toast(msg){
+    var t = $("toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.hidden = true; }, 3500);
+  }
+  function note(msg){ var n = $("note"); n.textContent = msg || ""; n.hidden = !msg; }
+  function explain(e){
+    var code = e && e.code;
+    if (code === "quota_exceeded") return "Storage is full. Delete old visits, then try again.";
+    if (code === "invalid_argument") return "This could not be saved. You may only have view access to this page.";
+    if (code === "revoked" || code === "not_granted") return "Access to saved data was withdrawn.";
+    return "Saving failed. Check your connection and try again.";
+  }
+
+  /* ---------- derived data ---------- */
+  function uniq(arr){
+    var seen = {}, out = [];
+    arr.forEach(function(s){
+      s = String(s || "").trim(); var k = s.toLowerCase();
+      if (s && !seen[k]) { seen[k] = 1; out.push(s); }
+    });
+    return out.sort(function(a,b){ return a.localeCompare(b); });
+  }
+  function employeeNames(){ return uniq((lists.employees || []).concat(visits.map(function(v){ return v.employee; }))); }
+  function restaurantNames(){ return uniq((lists.restaurants || []).concat(visits.map(function(v){ return v.restaurant; }))); }
+
+  function filtered(){
+    var m = $("qMonth").value, e = $("qEmployee").value, r = $("qRestaurant").value, s = $("qStatus").value;
+    return visits.filter(function(v){
+      if (m && String(v.date || "").slice(0,7) !== m) return false;
+      if (e && v.employee !== e) return false;
+      if (r && v.restaurant !== r) return false;
+      if (s === "owing" && balance(v) <= 0) return false;
+      if (s === "paid" && statusOf(v) !== "paid") return false;
+      return true;
+    });
+  }
+
+  /* ---------- render ---------- */
+  function fillSelect(sel, names){
+    var keep = sel.value;
+    sel.textContent = "";
+    var all = el("option", null, "All"); all.value = ""; sel.appendChild(all);
+    names.forEach(function(n){ var o = el("option", null, n); o.value = n; sel.appendChild(o); });
+    sel.value = names.indexOf(keep) >= 0 ? keep : "";
+  }
+  function fillDatalist(dl, names){
+    dl.textContent = "";
+    names.forEach(function(n){ var o = document.createElement("option"); o.value = n; dl.appendChild(o); });
+  }
+
+  function groupRows(tbody, list, key){
+    var map = {};
+    list.forEach(function(v){
+      var k = v[key] || "(none)";
+      var g = map[k] || (map[k] = {name:k, n:0, due:0, paid:0, owed:0});
+      g.n++; g.due += num(v.due); g.paid += num(v.paid); g.owed += balance(v);
+    });
+    var groups = Object.keys(map).map(function(k){ return map[k]; })
+      .sort(function(a,b){ return b.owed - a.owed || b.due - a.due || a.name.localeCompare(b.name); });
+    tbody.textContent = "";
+    if (!groups.length){
+      var tr0 = el("tr"), td0 = el("td", "dim", "Nothing to show yet."); td0.colSpan = 6; tr0.appendChild(td0); tbody.appendChild(tr0);
+      return;
+    }
+    groups.forEach(function(g){
+      var tr = el("tr");
+      tr.appendChild(el("td", null, g.name));
+      tr.appendChild(el("td", "num", g.n));
+      tr.appendChild(el("td", "num", money(g.due)));
+      tr.appendChild(el("td", "num", money(g.paid)));
+      tr.appendChild(el("td", "num", money(g.owed)));
+      var td = el("td"), bar = el("div", "bar" + (g.due > 0 ? "" : " nil")), fill = el("i");
+      var share = g.due > 0 ? Math.min(g.paid / g.due, 1) : 0;
+      fill.style.width = (share * 100).toFixed(1) + "%";
+      bar.title = g.due > 0 ? Math.round(share * 100) + "% paid" : "No charge";
+      bar.appendChild(fill); td.appendChild(bar);
+      td.appendChild(el("div", "dim", g.due > 0 ? Math.round(share * 100) + "%" : "n/a"));
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function render(){
+    fillSelect($("qEmployee"), employeeNames());
+    fillSelect($("qRestaurant"), restaurantNames());
+    fillDatalist($("dlEmployees"), employeeNames());
+    fillDatalist($("dlRestaurants"), restaurantNames());
+    if (document.activeElement !== $("currency")) $("currency").value = lists.currency || "";
+
+    var list = filtered().slice().sort(function(a,b){
+      return String(b.date || "").localeCompare(String(a.date || "")) || (num(b.createdAt) - num(a.createdAt));
+    });
+
+    var due = 0, paid = 0, owed = 0;
+    list.forEach(function(v){ due += num(v.due); paid += num(v.paid); owed += balance(v); });
+    $("tVisits").textContent = list.length;
+    $("tDue").textContent = money(due);
+    $("tPaid").textContent = money(paid);
+    $("tOwed").textContent = money(owed);
+    $("owedTile").classList.toggle("clear", owed <= 0);
+
+    var tbody = $("rows"); tbody.textContent = "";
+    list.forEach(function(v){
+      var tr = el("tr");
+      tr.appendChild(el("td", "nowrap", v.date || ""));
+      tr.appendChild(el("td", null, v.employee || ""));
+      var tdR = el("td"); tdR.appendChild(el("div", null, v.restaurant || ""));
+      var extra = [v.method, v.notes].filter(Boolean).join(" · ");
+      if (extra) tdR.appendChild(el("div", "dim", extra));
+      tr.appendChild(tdR);
+      tr.appendChild(el("td", "num", money(num(v.due))));
+      tr.appendChild(el("td", "num", money(num(v.paid))));
+      tr.appendChild(el("td", "num", money(balance(v))));
+      var st = statusOf(v), tdS = el("td"); tdS.appendChild(el("span", "pill " + st, STATUS_LABEL[st])); tr.appendChild(tdS);
+
+      var tdA = el("td"), acts = el("div", "acts");
+      if (balance(v) > 0){
+        var pay = el("button", "small", "Mark paid"); pay.type = "button";
+        pay.addEventListener("click", function(){ markPaid(v); });
+        acts.appendChild(pay);
+      }
+      var ed = el("button", "small", "Edit"); ed.type = "button";
+      ed.addEventListener("click", function(){ startEdit(v); });
+      acts.appendChild(ed);
+      var del = el("button", "small danger", "Delete"); del.type = "button";
+      del.addEventListener("click", function(){
+        if (!del.classList.contains("armed")){
+          del.classList.add("armed"); del.textContent = "Confirm delete";
+          setTimeout(function(){ del.classList.remove("armed"); del.textContent = "Delete"; }, 4000);
+          return;
+        }
+        removeVisit(v);
+      });
+      acts.appendChild(del);
+      tdA.appendChild(acts); tr.appendChild(tdA);
+      tbody.appendChild(tr);
+    });
+
+    var empty = $("empty");
+    if (list.length){ empty.hidden = true; }
+    else {
+      empty.hidden = false;
+      empty.textContent = !loaded ? "Loading visits…"
+        : visits.length ? "No visits match these filters."
+        : "No visits yet. Add the first one with the form.";
+    }
+    groupRows($("byRestaurant"), list, "restaurant");
+    groupRows($("byEmployee"), list, "employee");
+  }
+
+  /* ---------- writes ---------- */
+  function newId(){ return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+
+  function saveVisit(id, data){
+    if (db) return db.doc("visits/" + id).set(data);
+    var i = visits.findIndex(function(v){ return v.id === id; });
+    var rec = Object.assign({id:id}, data);
+    if (i >= 0) visits[i] = rec; else visits.push(rec);
+    render(); return Promise.resolve();
+  }
+  function markPaid(v){
+    if (busy) return; busy = true;
+    var data = {date:v.date, employee:v.employee, restaurant:v.restaurant, due:num(v.due), paid:num(v.due),
+                method:v.method || "", notes:v.notes || "", createdAt:num(v.createdAt)};
+    saveVisit(v.id, data).then(function(){ toast("Marked as paid."); })
+      .catch(function(e){ toast(explain(e)); }).then(function(){ busy = false; });
+  }
+  function removeVisit(v){
+    if (busy) return; busy = true;
+    var p;
+    if (db) p = db.doc("visits/" + v.id).delete();
+    else { visits = visits.filter(function(x){ return x.id !== v.id; }); render(); p = Promise.resolve(); }
+    p.then(function(){ if (editingId === v.id) resetForm(); toast("Visit deleted."); })
+      .catch(function(e){ toast(explain(e)); }).then(function(){ busy = false; });
+  }
+
+  function resetForm(){
+    editingId = null;
+    $("visitForm").reset();
+    $("fDate").value = today();
+    $("formTitle").textContent = "Add a visit";
+    $("saveBtn").textContent = "Save visit";
+    $("cancelBtn").hidden = true;
+    $("formErr").textContent = "";
+  }
+  function startEdit(v){
+    editingId = v.id;
+    $("fDate").value = v.date || today();
+    $("fEmployee").value = v.employee || "";
+    $("fRestaurant").value = v.restaurant || "";
+    $("fDue").value = num(v.due) || "";
+    $("fPaid").value = num(v.paid) || "";
+    $("fMethod").value = v.method || "";
+    $("fNotes").value = v.notes || "";
+    $("formTitle").textContent = "Edit visit";
+    $("saveBtn").textContent = "Save changes";
+    $("cancelBtn").hidden = false;
+    $("formErr").textContent = "";
+    $("formTitle").scrollIntoView({block:"nearest", behavior:"smooth"});
+    $("fDue").focus();
+  }
+
+  $("visitForm").addEventListener("submit", function(ev){
+    ev.preventDefault();
+    if (busy) return;
+    var employee = $("fEmployee").value.trim(), restaurant = $("fRestaurant").value.trim(), date = $("fDate").value;
+    if (!date || !employee || !restaurant){ $("formErr").textContent = "Enter the date, the employee and the restaurant."; return; }
+    // Reuse an existing spelling so one name does not split into two rows.
+    var matchE = employeeNames().filter(function(n){ return n.toLowerCase() === employee.toLowerCase(); })[0];
+    var matchR = restaurantNames().filter(function(n){ return n.toLowerCase() === restaurant.toLowerCase(); })[0];
+    var old = editingId ? visits.filter(function(v){ return v.id === editingId; })[0] : null;
+    var data = {
+      date: date, employee: matchE || employee, restaurant: matchR || restaurant,
+      due: num($("fDue").value), paid: num($("fPaid").value),
+      method: $("fMethod").value, notes: $("fNotes").value.trim().slice(0, 500),
+      createdAt: old ? num(old.createdAt) : Date.now()
+    };
+    busy = true; $("saveBtn").disabled = true; $("formErr").textContent = "";
+    var wasEdit = !!editingId;
+    saveVisit(editingId || newId(), data).then(function(){
+      resetForm(); toast(wasEdit ? "Changes saved." : "Visit saved.");
+    }).catch(function(e){ $("formErr").textContent = explain(e); })
+      .then(function(){ busy = false; $("saveBtn").disabled = false; });
+  });
+  $("cancelBtn").addEventListener("click", resetForm);
+
+  ["qMonth","qEmployee","qRestaurant","qStatus"].forEach(function(id){
+    $(id).addEventListener("change", render);
+  });
+
+  $("currency").addEventListener("change", function(){
+    var c = $("currency").value.trim().slice(0, 8);
+    lists = {employees: lists.employees || [], restaurants: lists.restaurants || [], currency: c};
+    render();
+    if (db) db.doc("config/lists").set({employees: lists.employees.slice(), restaurants: lists.restaurants.slice(), currency: c})
+      .catch(function(e){ toast(explain(e)); });
+  });
+
+  $("copyBtn").addEventListener("click", function(){
+    function cell(x){
+      var s = String(x === undefined || x === null ? "" : x);
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+    var lines = [["Date","Employee","Restaurant","Due","Paid","Balance","Status","Method","Notes"].map(cell).join(",")];
+    filtered().sort(function(a,b){ return String(a.date).localeCompare(String(b.date)); }).forEach(function(v){
+      lines.push([cell(v.date), cell(v.employee), cell(v.restaurant), num(v.due), num(v.paid), balance(v),
+                  cell(STATUS_LABEL[statusOf(v)]), cell(v.method), cell(v.notes)].join(","));
+    });
+    try {
+      navigator.clipboard.writeText(lines.join("\n")).then(function(){ toast("Copied " + (lines.length - 1) + " visits. Paste into a spreadsheet."); },
+        function(){ toast("Copying was blocked by the browser."); });
+    } catch (e) { toast("Copying was blocked by the browser."); }
+  });
+
+  /* ---------- start ---------- */
+  resetForm();
+  render();
+
+  function start(){
+    if (!window.claude || typeof window.claude.use !== "function"){
+      loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render(); return;
+    }
+    window.claude.use("db").then(function(ns){
+      if (!ns){
+        loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render(); return;
+      }
+      db = ns;
+      var timer = setTimeout(function(){
+        note(loaded ? "The data may be out of date. Still trying to reach the saved visits." : "The saved visits can't be reached yet. Still trying.");
+      }, 10000);
+      db.collection("visits").onSnapshot(function(snap){
+        visits = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data() || {}); });
+        loaded = true;
+        if (!snap.metadata || !snap.metadata.fromCache){ clearTimeout(timer); note(""); }
+        render();
+      }, function(e){
+        clearTimeout(timer); loaded = true;
+        note(e && (e.code === "revoked" || e.code === "not_granted") ? "Access to the saved visits was withdrawn." : "The saved visits could not be loaded.");
+        render();
+      });
+      db.doc("config/lists").onSnapshot(function(snap){
+        var d = snap.exists ? (snap.data() || {}) : {};
+        lists = {
+          employees: Array.isArray(d.employees) ? d.employees.map(String) : [],
+          restaurants: Array.isArray(d.restaurants) ? d.restaurants.map(String) : [],
+          currency: typeof d.currency === "string" ? d.currency : ""
+        };
+        render();
+      }, function(){});
+    }, function(){
+      loaded = true; note("Saved data is not available in this view. Visits you add here are not kept."); render();
+    });
+  }
+  start();
+})();
+</script>
+</body>
+</html>
